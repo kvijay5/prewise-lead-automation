@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { QualificationOutput } from "@/core/schemas/extraction";
 import type { LeadDetailResponse } from "@/components/types";
+import { formatTimestamp } from "@/lib/date";
 
 interface LeadInspectorProps {
   leadId: string | null;
@@ -60,17 +61,6 @@ function asQualification(
     return null;
   }
   return raw as QualificationOutput;
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export function LeadInspector({
@@ -574,7 +564,7 @@ export function LeadInspector({
                               </span>
                             )}
                           </div>
-                          <span>{formatDateTime(msg.createdAt)}</span>
+                          <span>{formatTimestamp(msg.createdAt)}</span>
                         </div>
                         <p className="whitespace-pre-wrap text-xs leading-relaxed">
                           {msg.content}
@@ -761,7 +751,7 @@ export function LeadInspector({
                             <strong>{fb.overrideScore}</strong> by {fb.reviewedBy}
                           </span>
                           <span className="text-[#141414]/55">
-                            {formatDateTime(fb.createdAt)}
+                            {formatTimestamp(fb.createdAt)}
                           </span>
                         </div>
                         {fb.reviewerNote && (
@@ -807,7 +797,7 @@ export function LeadInspector({
                           )}
                         </div>
                         <span className="text-[10px] text-white/50">
-                          {formatDateTime(audit.createdAt)}
+                          {formatTimestamp(audit.createdAt)}
                         </span>
                       </div>
 

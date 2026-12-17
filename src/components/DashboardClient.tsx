@@ -12,6 +12,7 @@ import {
 import { LeadInspector } from "@/components/LeadInspector";
 import { StudioIllustration } from "@/components/StudioIllustration";
 import { WebhookSimulator } from "@/components/WebhookSimulator";
+import { formatTimestamp } from "@/lib/date";
 import type {
   DlqJobRecord,
   HealthSnapshot,
@@ -53,17 +54,6 @@ function statusChipClass(lead: LeadRecord): string {
     return "border-[#141414] bg-[#9AE6B4]/35 text-[#141414]";
   }
   return "border-[#141414]/40 bg-[#FFFFFF] text-[#141414]";
-}
-
-function formatShortDate(value: string): string {
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 export function DashboardClient({
@@ -536,7 +526,7 @@ export function DashboardClient({
                           </td>
 
                           <td className="px-4 py-3.5 text-right font-mono text-[11px] text-[#141414]/65 sm:px-6">
-                            {formatShortDate(lead.updatedAt)}
+                            {formatTimestamp(lead.updatedAt)}
                           </td>
                         </tr>
                       ))}
@@ -623,10 +613,10 @@ export function DashboardClient({
                         </p>
 
                         <div className="flex flex-wrap items-center gap-3 font-mono text-[10px] text-[#141414]/60">
-                          <span>created {formatShortDate(job.createdAt)}</span>
+                          <span>created {formatTimestamp(job.createdAt)}</span>
                           {job.lastTriedAt && (
                             <span>
-                              lastTried {formatShortDate(job.lastTriedAt)}
+                              lastTried {formatTimestamp(job.lastTriedAt)}
                             </span>
                           )}
                           {job.lead && (
