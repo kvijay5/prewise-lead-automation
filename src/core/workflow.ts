@@ -780,7 +780,7 @@ export async function processLeadEvent(
   if (!options?.skipIdempotency) {
     const claim = await claimIdempotencyKey(idempotencyKey, prisma);
     if (!claim.claimed) {
-      if (claim.record.status === IdempotencyStatus.COMPLETED) {
+      if (claim.alreadyProcessed) {
         const snapshot =
           claim.record.responseSnapshot &&
           typeof claim.record.responseSnapshot === "object" &&

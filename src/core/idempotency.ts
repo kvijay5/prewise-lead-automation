@@ -19,8 +19,8 @@ export interface BuildIdempotencyKeyInput {
 }
 
 export type ClaimIdempotencyResult =
-  | { claimed: true; record: IdempotencyKey }
-  | { claimed: false; record: IdempotencyKey };
+  | { claimed: true; alreadyProcessed: false; record: IdempotencyKey }
+  | { claimed: false; alreadyProcessed: boolean; record: IdempotencyKey };
 
 export function buildIdempotencyKey(input: BuildIdempotencyKeyInput): string {
   const externalId = input.externalEventId?.trim();
@@ -49,7 +49,7 @@ export async function claimIdempotencyKey(
         status: IdempotencyStatus.PROCESSING,
       },
     });
-    return { claimed: true, record };
+    return { claimed: true, alreadyProcessed: false, record };
   } catch (error) {
     if (
       !(error instanceof Prisma.PrismaClientKnownRequestError) ||
@@ -83,16 +83,24 @@ export async function claimIdempotencyKey(
       const record = await prismaClient.idempotencyKey.findUniqueOrThrow({
         where: { key },
       });
-      return { claimed: true, record };
+      return { claimed: true, alreadyProcessed: false, record };
     }
 
     const latest = await prismaClient.idempotencyKey.findUniqueOrThrow({
       where: { key },
     });
-    return { claimed: false, record: latest };
+    return {
+      claimed: false,
+      alreadyProcessed: latest.status === IdempotencyStatus.COMPLETED,
+      record: latest,
+    };
   }
 
-  return { claimed: false, record: existing };
+  return {
+    claimed: false,
+    alreadyProcessed: existing.status === IdempotencyStatus.COMPLETED,
+    record: existing,
+  };
 }
 
 export async function completeIdempotencyKey(

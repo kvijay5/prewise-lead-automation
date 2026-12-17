@@ -1,6 +1,10 @@
 import { LeadChannel } from "@prisma/client";
 import { describe, expect, it } from "vitest";
-import { buildIdempotencyKey } from "@/core/idempotency";
+import {
+  buildIdempotencyKey,
+  claimIdempotencyKey,
+  completeIdempotencyKey,
+} from "@/core/idempotency";
 import { parseBookingReply } from "@/core/messaging/booking";
 import {
   normalizeEmail,
@@ -9,6 +13,10 @@ import {
   normalizePhone,
   normalizeWebsitePayload,
 } from "@/core/schemas/canonical-lead";
+import { processLeadEvent } from "@/core/workflow";
+import { createInMemoryPrismaClient } from "../eval/memory-prisma";
+import type { EvalLeadCase } from "../eval/metrics";
+import { cleanupStaleEvalRows, RunTagMapper } from "../eval/run-eval";
 
 describe("canonical lead normalization", () => {
   it("normalizes email, E.164 phone numbers, and Instagram handles", () => {
@@ -140,5 +148,155 @@ describe("booking reply parser", () => {
     expect(parsed.bookingSlot).toBe("Tue 10:00 AM");
     expect(parsed.bookingChannel).toBeNull();
     expect(parsed.bookingLink).toBeNull();
+  });
+});
+
+describe("eval run-tag isolation, cross-channel dedup, and stale cleanup", () => {
+  it("isolates companyName and shares phone/eventId across paired eval cases without colliding with foreign leads", async () => {
+    const prisma = createInMemoryPrismaClient();
+
+    // Foreign/seeded lead with identical fullName + companyName should not collide
+    const foreign = await prisma.lead.create({
+      data: {
+        primarySource: LeadChannel.WEBSITE_FORM,
+        sources: [LeadChannel.WEBSITE_FORM],
+        fullName: "Neha Kulkarni",
+        email: "neha.k@craftcloud.example",
+        phone: "+919820011223",
+        companyName: "CraftCloud",
+      },
+    });
+
+    const warm1: EvalLeadCase = {
+      id: "warm-1",
+      category: "clearly_warm",
+      description: "warm-1",
+      source: "website",
+      payload: {
+        externalEventId: "eval-warm-1",
+        fullName: "Neha Kulkarni",
+        email: "neha.k@craftcloud.test",
+        phone: "9820011223",
+        companyName: "CraftCloud",
+        location: "Pune",
+        message: "Need web dashboard in 3 months, budget 1.5L",
+      },
+      expectedRoutes: ["WARM_FOLLOWUP_SENT"],
+    };
+
+    const dup1: EvalLeadCase = {
+      id: "dup-1",
+      category: "duplicates_repeats",
+      description: "dup-1",
+      source: "instagram",
+      payload: {
+        type: "dm",
+        externalEventId: "eval-dup-1",
+        instagramHandle: "neha.craftcloud",
+        phone: "9820011223",
+        message: "Co-founder here, budget 3.5L approved, launch this month!",
+      },
+      expectedRoutes: ["HOT_BOOKING_SENT"],
+    };
+
+    const mapper = new RunTagMapper("evalrun_abc123_v1", "54321");
+    const warmEvent = mapper.isolatePayload(warm1);
+    const dupEvent = mapper.isolatePayload(dup1);
+
+    expect(warmEvent.companyName).toBe("CraftCloud [evalrun_abc123_v1]");
+    expect(dupEvent.phone).toBe(warmEvent.phone);
+
+    const warmRes = await processLeadEvent(warmEvent, {
+      llmMode: "mock",
+      deliveryMode: "simulated",
+      prismaClient: prisma,
+    });
+    const dupRes = await processLeadEvent(dupEvent, {
+      llmMode: "mock",
+      deliveryMode: "simulated",
+      prismaClient: prisma,
+    });
+
+    expect(warmRes.leadId).toBeDefined();
+    expect(warmRes.leadId).not.toBe(foreign.id);
+    expect(dupRes.leadId).toBe(warmRes.leadId);
+
+    const mergedLead = await prisma.lead.findUnique({
+      where: { id: warmRes.leadId },
+    });
+    expect(mergedLead?.sources).toEqual([
+      LeadChannel.WEBSITE_FORM,
+      LeadChannel.INSTAGRAM_DM,
+    ]);
+  });
+
+  it("sets alreadyProcessed=true on exact replay and sweeps stale eval rows without deleting real leads", async () => {
+    const prisma = createInMemoryPrismaClient();
+    const mapper = new RunTagMapper("evalrun_def456_v1", "67890");
+
+    const hot1: EvalLeadCase = {
+      id: "hot-1",
+      category: "clearly_hot",
+      description: "hot-1",
+      source: "website",
+      payload: {
+        externalEventId: "eval-hot-1",
+        fullName: "Aarav Mehta",
+        email: "aarav@finpulse.test",
+        phone: "9810010001",
+        companyName: "FinPulse",
+        message: "Founder FinPulse, need AI SaaS platform this month, budget 3.5L",
+      },
+      expectedRoutes: ["HOT_BOOKING_SENT"],
+    };
+
+    const event1 = mapper.isolatePayload(hot1);
+    const eventReplay = mapper.isolatePayload(hot1);
+    const key1 = buildIdempotencyKey(event1);
+    const key2 = buildIdempotencyKey(eventReplay);
+    expect(key1).toBe(key2);
+
+    const firstClaim = await claimIdempotencyKey(key1, prisma);
+    expect(firstClaim.claimed).toBe(true);
+    expect(firstClaim.alreadyProcessed).toBe(false);
+    await completeIdempotencyKey(key1, { responseSnapshot: { ok: true } }, prisma);
+
+    const replayClaim = await claimIdempotencyKey(key2, prisma);
+    expect(replayClaim.claimed).toBe(false);
+    expect(replayClaim.alreadyProcessed).toBe(true);
+
+    const res1 = await processLeadEvent(event1, {
+      llmMode: "mock",
+      deliveryMode: "simulated",
+      prismaClient: prisma,
+      skipIdempotency: true,
+    });
+
+    // Simulate a real non-eval lead plus stale leftover eval rows
+    const realLead = await prisma.lead.create({
+      data: {
+        primarySource: LeadChannel.WEBSITE_FORM,
+        sources: [LeadChannel.WEBSITE_FORM],
+        fullName: "Real Customer",
+        email: "customer@realcompany.com",
+      },
+    });
+    await prisma.idempotencyKey.create({
+      data: {
+        key: "WEBSITE_FORM:evs8ppev2_eval-hinglish-3",
+        status: "PROCESSING",
+      },
+    });
+
+    await cleanupStaleEvalRows(prisma);
+
+    const remainingLeads = await prisma.lead.findMany();
+    expect(remainingLeads.map((l) => l.id)).toEqual([realLead.id]);
+    expect(res1.leadId).toBeDefined();
+    expect(
+      await prisma.idempotencyKey.findUnique({
+        where: { key: "WEBSITE_FORM:evs8ppev2_eval-hinglish-3" },
+      }),
+    ).toBeNull();
   });
 });

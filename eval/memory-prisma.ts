@@ -50,6 +50,14 @@ function matchWhere(row: RecordMap, where?: RecordMap): boolean {
         }
         continue;
       }
+      if ("endsWith" in obj) {
+        const suffix = String(obj.endsWith ?? "");
+        const actual = String(rowVal ?? "");
+        if (!actual.endsWith(suffix)) {
+          return false;
+        }
+        continue;
+      }
       if ("in" in obj && Array.isArray(obj.in)) {
         if (!obj.in.includes(rowVal)) return false;
         continue;

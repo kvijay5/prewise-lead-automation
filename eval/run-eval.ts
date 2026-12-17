@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { PrismaClient } from "@prisma/client";
@@ -78,21 +79,19 @@ export function buildVariants(
   return variants;
 }
 
-class RunTagMapper {
+export class RunTagMapper {
   private readonly emailMap = new Map<string, string>();
   private readonly phoneMap = new Map<string, string>();
   private readonly handleMap = new Map<string, string>();
+  private readonly companyMap = new Map<string, string>();
   private readonly eventIdMap = new Map<string, string>();
   private readonly senderIdMap = new Map<string, string>();
   private phoneCounter = 1000;
   readonly runDigits: string;
 
-  constructor(readonly runTag: string) {
-    let hash = 0;
-    for (let i = 0; i < runTag.length; i += 1) {
-      hash = (hash * 31 + runTag.charCodeAt(i)) % 90000;
-    }
-    this.runDigits = String(10000 + hash).padStart(5, "0");
+  constructor(readonly runTag: string, runDigits?: string) {
+    this.runDigits =
+      runDigits ?? String(crypto.randomInt(10000, 99999)).padStart(5, "0");
   }
 
   private tagEmail(email: unknown): unknown {
@@ -133,6 +132,19 @@ class RunTagMapper {
     return tagged;
   }
 
+  private tagCompany(companyName: unknown): unknown {
+    if (typeof companyName !== "string" || !companyName.trim()) {
+      return companyName;
+    }
+    const key = companyName.trim().toLowerCase();
+    const existing = this.companyMap.get(key);
+    if (existing) return existing;
+
+    const tagged = `${companyName.trim()} [${this.runTag}]`;
+    this.companyMap.set(key, tagged);
+    return tagged;
+  }
+
   private tagId(map: Map<string, string>, value: unknown): unknown {
     if (typeof value !== "string" || !value.trim()) return value;
     const key = value.trim();
@@ -151,6 +163,9 @@ class RunTagMapper {
     if ("phone" in cloned) cloned.phone = this.tagPhone(cloned.phone);
     if ("instagramHandle" in cloned) {
       cloned.instagramHandle = this.tagHandle(cloned.instagramHandle);
+    }
+    if ("companyName" in cloned) {
+      cloned.companyName = this.tagCompany(cloned.companyName);
     }
     if ("senderId" in cloned) {
       cloned.senderId = this.tagId(this.senderIdMap, cloned.senderId);
@@ -213,6 +228,59 @@ async function resolvePrismaStorage(isMock: boolean): Promise<{
   };
 }
 
+export async function cleanupStaleEvalRows(prisma: PrismaClient): Promise<void> {
+  const staleLeads = await prisma.lead.findMany({
+    where: {
+      OR: [
+        { email: { contains: "+evalrun_" } },
+        { AND: [{ email: { contains: "+ev" } }, { email: { endsWith: ".test" } }] },
+        { instagramHandle: { contains: "_evalrun_" } },
+        { instagramHandle: { contains: "_ev" } },
+        { companyName: { contains: "[evalrun_" } },
+        { phone: { startsWith: "+99" } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  const leadIdList = staleLeads.map((row) => row.id);
+
+  await prisma.idempotencyKey.deleteMany({
+    where: {
+      OR: [
+        { key: { contains: "evalrun_" } },
+        { key: { contains: "_eval-" } },
+        ...(leadIdList.length > 0 ? [{ leadId: { in: leadIdList } }] : []),
+      ],
+    },
+  });
+
+  await prisma.deadLetterJob.deleteMany({
+    where: {
+      OR: [
+        { eventKey: { contains: "evalrun_" } },
+        { eventKey: { contains: "_eval-" } },
+        ...(leadIdList.length > 0 ? [{ leadId: { in: leadIdList } }] : []),
+      ],
+    },
+  });
+
+  if (leadIdList.length > 0) {
+    await prisma.humanFeedback.deleteMany({
+      where: { leadId: { in: leadIdList } },
+    });
+    await prisma.auditLog.deleteMany({
+      where: { leadId: { in: leadIdList } },
+    });
+    await prisma.leadMessage.deleteMany({
+      where: { leadId: { in: leadIdList } },
+    });
+    await prisma.lead.deleteMany({
+      where: { id: { in: leadIdList } },
+    });
+  }
+}
+
 async function cleanupVariantRows(
   prisma: PrismaClient,
   leadIds: Set<string>,
@@ -225,6 +293,7 @@ async function cleanupVariantRows(
       OR: [
         { email: { contains: `+${runTag}` } },
         { instagramHandle: { contains: `_${runTag}` } },
+        { companyName: { contains: `[${runTag}]` } },
         { phone: { startsWith: `+99${runDigits}` } },
       ],
     },
@@ -283,7 +352,7 @@ async function runVariant(
   delayMs: number,
   registerCleanup: (cleanupFn: () => Promise<void>) => void,
 ) {
-  const runTag = `ev${Date.now().toString(36).slice(-5)}v${variantIndex}`;
+  const runTag = `evalrun_${crypto.randomBytes(3).toString("hex")}_v${variantIndex}`;
   const mapper = new RunTagMapper(runTag);
   const trackedLeadIds = new Set<string>();
   const trackedKeys = new Set<string>();
@@ -414,6 +483,8 @@ async function main() {
 
   const variants = buildVariants(primaryModel, fallbackModel);
   const { prisma, storageMode } = await resolvePrismaStorage(isMock);
+
+  await cleanupStaleEvalRows(prisma);
 
   const pendingCleanups: Array<() => Promise<void>> = [];
   const runAllCleanups = async () => {
