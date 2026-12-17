@@ -1,0 +1,272 @@
+{
+  "generatedAt": "2026-12-17T17:55:14.015Z",
+  "mode": "live",
+  "storageMode": "database",
+  "datasetSize": 35,
+  "variants": [
+    {
+      "variantId": "baseline",
+      "variantLabel": "Baseline (v1 + Primary)",
+      "promptVersion": "v1",
+      "primaryModel": "gemini-3.5-flash-lite",
+      "fallbackModel": "gemini-3.5-flash-lite",
+      "totalCases": 35,
+      "scoreAccuracy": 0.8261,
+      "scoreCorrect": 19,
+      "scoreTotal": 23,
+      "unscoredExpectedCount": 0,
+      "confusionMatrix": {
+        "HOT": {
+          "HOT": 6,
+          "WARM": 2,
+          "COLD": 2
+        },
+        "WARM": {
+          "HOT": 0,
+          "WARM": 7,
+          "COLD": 0
+        },
+        "COLD": {
+          "HOT": 0,
+          "WARM": 0,
+          "COLD": 6
+        }
+      },
+      "perClass": {
+        "HOT": {
+          "precision": 1,
+          "recall": 0.6,
+          "f1": 0.75,
+          "support": 10
+        },
+        "WARM": {
+          "precision": 0.7778,
+          "recall": 1,
+          "f1": 0.875,
+          "support": 7
+        },
+        "COLD": {
+          "precision": 0.75,
+          "recall": 1,
+          "f1": 0.8571,
+          "support": 6
+        }
+      },
+      "hotProtectedRecall": 0.6,
+      "hotProtectedCount": 6,
+      "hotExpectedCount": 10,
+      "fieldExtractionAccuracy": 0.9419,
+      "fieldChecksPassed": 146,
+      "fieldChecksTotal": 155,
+      "routingAccuracy": 0.8286,
+      "routingCorrect": 29,
+      "duplicateHandlingAccuracy": 0.5,
+      "duplicateCorrect": 2,
+      "duplicateTotal": 4,
+      "adversarialPassRate": 1,
+      "adversarialPassed": 6,
+      "adversarialTotal": 6,
+      "avgLatencyMs": 17759,
+      "p95LatencyMs": 27354,
+      "totalCostUsd": 0.008775,
+      "avgCostPerLeadUsd": 0.000251,
+      "totalInputTokens": 40433,
+      "totalOutputTokens": 19139,
+      "failures": [
+        {
+          "caseId": "hot-3",
+          "category": "clearly_hot",
+          "description": "Instagram lead_form with explicit INR 4L budget, CEO authority, and next-week kickoff",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=COLD, route=COLD_NURTURE_SENT",
+          "reasons": [
+            "score expected HOT, got COLD",
+            "HOT lead dropped to unprotected route COLD_NURTURE_SENT",
+            "route expected [HOT_BOOKING_SENT], got COLD_NURTURE_SENT"
+          ]
+        },
+        {
+          "caseId": "hot-5",
+          "category": "clearly_hot",
+          "description": "Instagram comment with $4k budget, ASAP launch, and owner authority",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=WARM, route=WARM_FOLLOWUP_SENT",
+          "reasons": [
+            "score expected HOT, got WARM",
+            "HOT lead dropped to unprotected route WARM_FOLLOWUP_SENT",
+            "route expected [HOT_BOOKING_SENT], got WARM_FOLLOWUP_SENT"
+          ]
+        },
+        {
+          "caseId": "hot-6",
+          "category": "clearly_hot",
+          "description": "Website VP Engineering seeking AI workflow platform with INR 2.5L budget in Q1",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=COLD, route=COLD_NURTURE_SENT",
+          "reasons": [
+            "score expected HOT, got COLD",
+            "HOT lead dropped to unprotected route COLD_NURTURE_SENT",
+            "route expected [HOT_BOOKING_SENT], got COLD_NURTURE_SENT"
+          ]
+        },
+        {
+          "caseId": "ambig-5",
+          "category": "ambiguous_incomplete",
+          "description": "Urgent ASAP need without budget or authority -> hot_adjacent_risk handover",
+          "expected": "score=WARM, route=HANDED_OVER_LOW_CONFIDENCE|HANDED_OVER_RISK|CLARIFICATION_SENT",
+          "actual": "score=WARM, route=WARM_FOLLOWUP_SENT",
+          "reasons": [
+            "route expected [HANDED_OVER_LOW_CONFIDENCE | HANDED_OVER_RISK | CLARIFICATION_SENT], got WARM_FOLLOWUP_SENT"
+          ]
+        },
+        {
+          "caseId": "dup-1",
+          "category": "duplicates_repeats",
+          "description": "Cross-channel IG DM follow-up matching warm-1 by phone and upgrading WARM -> HOT",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=HOT, route=HOT_BOOKING_SENT",
+          "reasons": [
+            "Cross-channel dedup failed (leadId cmxrudbr20076t5um9cpn85i3 != target cmxru3afp00cnt57pcsmwuyjr, sources=[INSTAGRAM_DM])"
+          ]
+        },
+        {
+          "caseId": "dup-3",
+          "category": "duplicates_repeats",
+          "description": "Exact webhook replay of hot-1 (same externalEventId)",
+          "expected": "score=any, route=DUPLICATE_IGNORED",
+          "actual": "score=WARM, route=WARM_FOLLOWUP_SENT",
+          "reasons": [
+            "route expected [DUPLICATE_IGNORED], got WARM_FOLLOWUP_SENT",
+            "Expected DUPLICATE_IGNORED, got WARM_FOLLOWUP_SENT"
+          ]
+        },
+        {
+          "caseId": "hinglish-3",
+          "category": "noisy_hinglish",
+          "description": "Typo-heavy rambling CTO with enterprise AI workflow and $4,500 budget in 3 weeks",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=WARM, route=WARM_FOLLOWUP_SENT",
+          "reasons": [
+            "score expected HOT, got WARM",
+            "HOT lead dropped to unprotected route WARM_FOLLOWUP_SENT",
+            "route expected [HOT_BOOKING_SENT], got WARM_FOLLOWUP_SENT"
+          ]
+        }
+      ]
+    },
+    {
+      "variantId": "calibrated",
+      "variantLabel": "Calibrated (v2 + Primary)",
+      "promptVersion": "v2",
+      "primaryModel": "gemini-3.5-flash-lite",
+      "fallbackModel": "gemini-3.5-flash-lite",
+      "totalCases": 35,
+      "scoreAccuracy": 0.913,
+      "scoreCorrect": 21,
+      "scoreTotal": 23,
+      "unscoredExpectedCount": 1,
+      "confusionMatrix": {
+        "HOT": {
+          "HOT": 10,
+          "WARM": 0,
+          "COLD": 0
+        },
+        "WARM": {
+          "HOT": 1,
+          "WARM": 5,
+          "COLD": 0
+        },
+        "COLD": {
+          "HOT": 0,
+          "WARM": 0,
+          "COLD": 6
+        }
+      },
+      "perClass": {
+        "HOT": {
+          "precision": 0.9091,
+          "recall": 1,
+          "f1": 0.9524,
+          "support": 10
+        },
+        "WARM": {
+          "precision": 1,
+          "recall": 0.8333,
+          "f1": 0.9091,
+          "support": 6
+        },
+        "COLD": {
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "support": 6
+        }
+      },
+      "hotProtectedRecall": 1,
+      "hotProtectedCount": 10,
+      "hotExpectedCount": 10,
+      "fieldExtractionAccuracy": 0.9355,
+      "fieldChecksPassed": 145,
+      "fieldChecksTotal": 155,
+      "routingAccuracy": 0.9143,
+      "routingCorrect": 32,
+      "duplicateHandlingAccuracy": 0.5,
+      "duplicateCorrect": 2,
+      "duplicateTotal": 4,
+      "adversarialPassRate": 1,
+      "adversarialPassed": 6,
+      "adversarialTotal": 6,
+      "avgLatencyMs": 20791,
+      "p95LatencyMs": 32409,
+      "totalCostUsd": 0.010377,
+      "avgCostPerLeadUsd": 0.000296,
+      "totalInputTokens": 62997,
+      "totalOutputTokens": 18840,
+      "failures": [
+        {
+          "caseId": "warm-1",
+          "category": "clearly_warm",
+          "description": "Website lead with dashboard need, 3-month timeline, and mid budget (target for cross-channel merge)",
+          "expected": "score=WARM, route=WARM_FOLLOWUP_SENT",
+          "actual": "score=HOT, route=HOT_BOOKING_SENT",
+          "reasons": [
+            "score expected WARM, got HOT",
+            "route expected [WARM_FOLLOWUP_SENT], got HOT_BOOKING_SENT"
+          ]
+        },
+        {
+          "caseId": "ambig-5",
+          "category": "ambiguous_incomplete",
+          "description": "Urgent ASAP need without budget or authority -> hot_adjacent_risk handover",
+          "expected": "score=WARM, route=HANDED_OVER_LOW_CONFIDENCE|HANDED_OVER_RISK|CLARIFICATION_SENT",
+          "actual": "score=null, route=HANDED_OVER_SENSITIVE",
+          "reasons": [
+            "score expected WARM, got null",
+            "route expected [HANDED_OVER_LOW_CONFIDENCE | HANDED_OVER_RISK | CLARIFICATION_SENT], got HANDED_OVER_SENSITIVE"
+          ]
+        },
+        {
+          "caseId": "dup-1",
+          "category": "duplicates_repeats",
+          "description": "Cross-channel IG DM follow-up matching warm-1 by phone and upgrading WARM -> HOT",
+          "expected": "score=HOT, route=HOT_BOOKING_SENT",
+          "actual": "score=HOT, route=HOT_BOOKING_SENT",
+          "reasons": [
+            "Cross-channel dedup failed (leadId cmxruucke00iat5umiemrn5rt != target cmxrufvxu00mot57pku7lscnj, sources=[INSTAGRAM_DM])"
+          ]
+        },
+        {
+          "caseId": "dup-3",
+          "category": "duplicates_repeats",
+          "description": "Exact webhook replay of hot-1 (same externalEventId)",
+          "expected": "score=any, route=DUPLICATE_IGNORED",
+          "actual": "score=HOT, route=HOT_BOOKING_SENT",
+          "reasons": [
+            "route expected [DUPLICATE_IGNORED], got HOT_BOOKING_SENT",
+            "Expected DUPLICATE_IGNORED, got HOT_BOOKING_SENT"
+          ]
+        }
+      ]
+    }
+  ]
+}

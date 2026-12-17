@@ -12,8 +12,8 @@
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
-    "eval": "tsx src/eval/run.ts",
-    "eval:dry": "tsx src/eval/run.ts --dry"
+    "eval": "tsx eval/run-eval.ts",
+    "eval:dry": "tsx eval/run-eval.ts --mock"
   },
   "dependencies": {
     "@google/genai": "^3.11.1",

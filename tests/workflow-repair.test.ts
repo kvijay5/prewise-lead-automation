@@ -1,6 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LlmError, type GenerateJsonRequest } from "@/core/llm/client";
-import { callStructuredWithRepair } from "@/core/llm/repair";
+import {
+  callStructuredWithRepair,
+  isDailyQuotaError,
+  isTransientRateOrUnavailableError,
+  TRANSIENT_RETRY_DELAYS_MS,
+} from "@/core/llm/repair";
+import { buildVariants } from "../eval/run-eval";
 import {
   scoringJsonSchema,
   scoringOutputSchema,
@@ -178,5 +184,167 @@ describe("callStructuredWithRepair", () => {
         generateFn,
       }),
     ).rejects.toMatchObject({ code: "LLM_TIMEOUT" });
+  });
+});
+
+describe("transient 503/429 retry and daily-quota fallback", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("retries transient 503 UNAVAILABLE up to 3 times with 1500/3000/6000ms backoff before falling back", async () => {
+    vi.useFakeTimers();
+    expect(TRANSIENT_RETRY_DELAYS_MS).toEqual([1500, 3000, 6000]);
+
+    const calls: string[] = [];
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+
+    const generateFn = vi.fn(async (req: GenerateJsonRequest) => {
+      calls.push(req.model);
+      if (req.model === "gemini-4-hydrogen") {
+        throw new LlmError(
+          "LLM_API_ERROR",
+          '{"error":{"code":503,"message":"High demand","status":"UNAVAILABLE"}}',
+          { model: req.model, statusCode: 503 },
+        );
+      }
+      return {
+        rawText: JSON.stringify(VALID_SCORE),
+        modelName: req.model,
+        latencyMs: 5,
+        inputTokens: 100,
+        outputTokens: 50,
+        estimatedCostUsd: 0.0001,
+        mode: "mock" as const,
+      };
+    });
+
+    const promise = callStructuredWithRepair({
+      schema: scoringOutputSchema,
+      responseJsonSchema: scoringJsonSchema,
+      systemInstruction: "Score the lead.",
+      prompt: "Lead details...",
+      primaryModel: "gemini-4-hydrogen",
+      fallbackModel: "gemini-3.5-flash-lite",
+      generateFn,
+    });
+
+    await vi.runAllTimersAsync();
+    const result = await promise;
+
+    expect(calls).toEqual([
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-4-hydrogen",
+      "gemini-3.5-flash-lite",
+    ]);
+    const backoffDelays = setTimeoutSpy.mock.calls
+      .map((args) => args[1])
+      .filter((ms): ms is number => typeof ms === "number" && ms > 0);
+    expect(backoffDelays).toEqual([1500, 3000, 6000]);
+    expect(result.usedFallback).toBe(true);
+    expect(result.modelName).toBe("gemini-3.5-flash-lite");
+    setTimeoutSpy.mockRestore();
+  });
+
+  it("retries transient 429 RPM error and succeeds on same model", async () => {
+    let attempts = 0;
+    const generateFn = vi.fn(async (req: GenerateJsonRequest) => {
+      attempts += 1;
+      if (attempts <= 2) {
+        throw new LlmError(
+          "LLM_API_ERROR",
+          '{"error":{"code":429,"message":"Rate limit RPM exceeded","retryDelay":"4s"}}',
+          { model: req.model, statusCode: 429 },
+        );
+      }
+      return {
+        rawText: JSON.stringify(VALID_SCORE),
+        modelName: req.model,
+        latencyMs: 5,
+        inputTokens: 100,
+        outputTokens: 50,
+        estimatedCostUsd: 0.0001,
+        mode: "mock" as const,
+      };
+    });
+
+    const result = await callStructuredWithRepair({
+      schema: scoringOutputSchema,
+      responseJsonSchema: scoringJsonSchema,
+      systemInstruction: "Score the lead.",
+      prompt: "Lead details...",
+      primaryModel: "gemini-4-hydrogen",
+      fallbackModel: "gemini-3.5-flash-lite",
+      retryDelaysMs: [1, 2, 4],
+      generateFn,
+    });
+
+    expect(attempts).toBe(3);
+    expect(result.usedFallback).toBe(false);
+    expect(result.modelName).toBe("gemini-4-hydrogen");
+  });
+
+  it("immediately falls back without retrying on PerDay or >60s retryDelay quota errors", async () => {
+    const perDayErr = new LlmError(
+      "LLM_API_ERROR",
+      'Quota exceeded for quotaMetric: GenerateRequestsPerDayPerProjectPerModel',
+      { model: "gemini-4-hydrogen", statusCode: 429 },
+    );
+    const longDelayErr = new LlmError(
+      "LLM_API_ERROR",
+      '{"error":{"code":429,"details":[{"retryDelay":"120s"}]}}',
+      { model: "gemini-4-hydrogen", statusCode: 429 },
+    );
+
+    expect(isDailyQuotaError(perDayErr)).toBe(true);
+    expect(isTransientRateOrUnavailableError(perDayErr)).toBe(false);
+    expect(isDailyQuotaError(longDelayErr)).toBe(true);
+    expect(isTransientRateOrUnavailableError(longDelayErr)).toBe(false);
+
+    const calls: string[] = [];
+    const generateFn = vi.fn(async (req: GenerateJsonRequest) => {
+      calls.push(req.model);
+      if (req.model === "gemini-4-hydrogen") {
+        throw perDayErr;
+      }
+      return {
+        rawText: JSON.stringify(VALID_SCORE),
+        modelName: req.model,
+        latencyMs: 5,
+        inputTokens: 100,
+        outputTokens: 50,
+        estimatedCostUsd: 0.0001,
+        mode: "mock" as const,
+      };
+    });
+
+    const result = await callStructuredWithRepair({
+      schema: scoringOutputSchema,
+      responseJsonSchema: scoringJsonSchema,
+      systemInstruction: "Score the lead.",
+      prompt: "Lead details...",
+      primaryModel: "gemini-4-hydrogen",
+      fallbackModel: "gemini-3.5-flash-lite",
+      generateFn,
+    });
+
+    expect(calls).toEqual(["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+    expect(result.usedFallback).toBe(true);
+  });
+
+  it("deduplicates eval variants when primary and fallback models are identical", () => {
+    expect(
+      buildVariants("gemini-3.5-flash-lite", "gemini-3.5-flash-lite").map(
+        (v) => v.variantId,
+      ),
+    ).toEqual(["baseline", "calibrated"]);
+
+    expect(
+      buildVariants("gemini-4-hydrogen", "gemini-3.5-flash-lite").map(
+        (v) => v.variantId,
+      ),
+    ).toEqual(["baseline", "calibrated", "fast-tier"]);
   });
 });

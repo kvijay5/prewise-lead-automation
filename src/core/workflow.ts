@@ -73,6 +73,8 @@ export type RouteTaken =
 
 export interface WorkflowOptions {
   promptVersion?: string;
+  primaryModel?: string;
+  fallbackModel?: string;
   llmMode?: LlmMode;
   deliveryMode?: "live" | "simulated";
   confidenceHandoverThreshold?: number;
@@ -556,6 +558,8 @@ async function runScoreAndRoute(
         injectionDetected: context.injectionDetected,
       }),
       purpose: "score",
+      primaryModel: context.options?.primaryModel,
+      fallbackModel: context.options?.fallbackModel,
       mode: context.options?.llmMode,
       generateFn: context.options?.generateFn,
     });
@@ -1043,6 +1047,8 @@ export async function processLeadEvent(
           previousExtracted: lead.extractedData,
         }),
         purpose: "qualify",
+        primaryModel: options?.primaryModel,
+        fallbackModel: options?.fallbackModel,
         mode: options?.llmMode,
         generateFn: options?.generateFn,
       });
@@ -1354,6 +1360,8 @@ export async function scoreAndRouteExistingLeadAfterTimeout(
         previousExtracted: lead.extractedData,
       }),
       purpose: "qualify",
+      primaryModel: options?.primaryModel,
+      fallbackModel: options?.fallbackModel,
       mode: options?.llmMode,
       generateFn: options?.generateFn,
     });

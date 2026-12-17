@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { ApiError, GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import { detectPromptInjection } from "@/core/guardrails/injection";
 import { screenMessageDeterministically } from "@/core/guardrails/sensitive";
@@ -20,16 +20,18 @@ export type LlmErrorCode =
 export class LlmError extends Error {
   readonly code: LlmErrorCode;
   readonly model?: string;
+  readonly statusCode?: number;
 
   constructor(
     code: LlmErrorCode,
     message: string,
-    options?: { model?: string; cause?: unknown },
+    options?: { model?: string; statusCode?: number; cause?: unknown },
   ) {
     super(message, { cause: options?.cause });
     this.name = "LlmError";
     this.code = code;
     this.model = options?.model;
+    this.statusCode = options?.statusCode;
   }
 }
 
@@ -422,7 +424,8 @@ function buildMockScoring(prompt: string): ScoringOutput {
 
   const urgentWithoutVerifiedFloor =
     timeline_urgency >= 20 && !floor.meetsFloor;
-  const scopeBudgetMismatch = need_fit >= 22 && floor.belowFloor;
+  const scopeBudgetMismatch =
+    timeline_urgency >= 18 && need_fit >= 22 && floor.belowFloor;
   const hot_adjacent_risk = Boolean(
     injection || urgentWithoutVerifiedFloor || scopeBudgetMismatch,
   );
@@ -598,16 +601,24 @@ export async function generateJson(
       );
     }
 
+    const statusCode =
+      error instanceof ApiError
+        ? error.status
+        : typeof (error as { status?: unknown })?.status === "number"
+          ? (error as { status: number }).status
+          : undefined;
+
     logger.error("Gemini API call failed", {
       model: req.model,
       purpose: req.purpose,
+      statusCode,
       error,
     });
 
     throw new LlmError(
       "LLM_API_ERROR",
       error instanceof Error ? error.message : "Gemini API call failed",
-      { model: req.model, cause: error },
+      { model: req.model, statusCode, cause: error },
     );
   } finally {
     if (timeoutId) {

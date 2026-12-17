@@ -2,11 +2,14 @@ import { z } from "zod";
 import {
   generateJson,
   LlmError,
+  type GenerateJsonRequest,
   type GenerateJsonResult,
   type LlmMode,
   type LlmPurpose,
 } from "@/core/llm/client";
 import { logger } from "@/lib/logger";
+
+export const TRANSIENT_RETRY_DELAYS_MS = [1500, 3000, 6000] as const;
 
 export interface CallStructuredWithRepairOptions<TSchema extends z.ZodType> {
   schema: TSchema;
@@ -19,9 +22,8 @@ export interface CallStructuredWithRepairOptions<TSchema extends z.ZodType> {
   fallbackModel?: string;
   timeoutMs?: number;
   mode?: LlmMode;
-  generateFn?: (
-    req: Parameters<typeof generateJson>[0],
-  ) => Promise<GenerateJsonResult>;
+  retryDelaysMs?: readonly number[];
+  generateFn?: (req: GenerateJsonRequest) => Promise<GenerateJsonResult>;
 }
 
 export interface CallStructuredWithRepairResult<TOutput> {
@@ -33,6 +35,125 @@ export interface CallStructuredWithRepairResult<TOutput> {
   inputTokens: number;
   outputTokens: number;
   estimatedCostUsd: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function collectErrorText(error: unknown): string {
+  const parts: string[] = [];
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+
+  while (current && !seen.has(current)) {
+    seen.add(current);
+    if (current instanceof Error) {
+      parts.push(current.message);
+      current = current.cause;
+    } else {
+      parts.push(String(current));
+      break;
+    }
+  }
+
+  return parts.join(" | ");
+}
+
+function extractStatusCode(error: unknown): number | undefined {
+  if (error instanceof LlmError && error.statusCode !== undefined) {
+    return error.statusCode;
+  }
+  if (typeof error === "object" && error !== null) {
+    const record = error as { status?: unknown; code?: unknown };
+    if (typeof record.status === "number") return record.status;
+    if (typeof record.code === "number") return record.code;
+  }
+  const text = collectErrorText(error);
+  const codeMatch =
+    /"code"\s*:\s*(429|503)\b|\bHTTP\s+(429|503)\b|\bstatus\s*[:=]\s*(429|503)\b/i.exec(
+      text,
+    );
+  const matched = codeMatch?.[1] ?? codeMatch?.[2] ?? codeMatch?.[3];
+  return matched ? Number(matched) : undefined;
+}
+
+function parseRetryDelaySeconds(text: string): number | null {
+  const quotedMatch =
+    /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)\s*(ms|s|m|h)?"/i.exec(text) ??
+    /\bretryDelay\s*[:=]\s*"?(\d+(?:\.\d+)?)\s*(ms|s|m|h)?"?/i.exec(text);
+  if (!quotedMatch) return null;
+
+  const amount = Number(quotedMatch[1]);
+  if (!Number.isFinite(amount)) return null;
+
+  const unit = (quotedMatch[2] ?? "s").toLowerCase();
+  if (unit === "ms") return amount / 1000;
+  if (unit === "m") return amount * 60;
+  if (unit === "h") return amount * 3600;
+  return amount;
+}
+
+export function isDailyQuotaError(error: unknown): boolean {
+  const text = collectErrorText(error);
+  if (text.includes("PerDay") || /\bPerDay\b/i.test(text)) {
+    return true;
+  }
+  const retryDelaySeconds = parseRetryDelaySeconds(text);
+  return retryDelaySeconds !== null && retryDelaySeconds > 60;
+}
+
+export function isTransientRateOrUnavailableError(error: unknown): boolean {
+  if (isDailyQuotaError(error)) {
+    return false;
+  }
+
+  const statusCode = extractStatusCode(error);
+  if (statusCode === 503 || statusCode === 429) {
+    return true;
+  }
+
+  const text = collectErrorText(error);
+  return /\b(?:503|429|UNAVAILABLE|RESOURCE_EXHAUSTED)\b/i.test(text);
+}
+
+async function invokeWithTransientRetry(
+  generateFn: (req: GenerateJsonRequest) => Promise<GenerateJsonResult>,
+  req: GenerateJsonRequest,
+  retryDelaysMs: readonly number[],
+): Promise<GenerateJsonResult> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await generateFn(req);
+    } catch (error) {
+      if (isDailyQuotaError(error)) {
+        logger.warn("Daily quota error detected; skipping same-model retries", {
+          model: req.model,
+          purpose: req.purpose,
+          errorMessage: collectErrorText(error),
+        });
+        throw error;
+      }
+
+      if (
+        !isTransientRateOrUnavailableError(error) ||
+        attempt >= retryDelaysMs.length
+      ) {
+        throw error;
+      }
+
+      const delayMs = retryDelaysMs[attempt];
+      logger.warn("Transient Gemini 503/429 error; backing off before retry", {
+        model: req.model,
+        purpose: req.purpose,
+        attempt: attempt + 1,
+        maxRetries: retryDelaysMs.length,
+        delayMs,
+        statusCode: extractStatusCode(error),
+      });
+      await sleep(delayMs);
+    }
+  }
 }
 
 function stripJsonCodeFences(rawText: string): string {
@@ -111,6 +232,7 @@ export async function callStructuredWithRepair<TSchema extends z.ZodType>(
       : [primaryModel];
 
   const generateFn = options.generateFn ?? generateJson;
+  const retryDelaysMs = options.retryDelaysMs ?? TRANSIENT_RETRY_DELAYS_MS;
   const startedAt = Date.now();
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
@@ -122,16 +244,20 @@ export async function callStructuredWithRepair<TSchema extends z.ZodType>(
     const usedFallback = index > 0;
 
     try {
-      const initial = await generateFn({
-        model,
-        systemInstruction: options.systemInstruction,
-        prompt: options.prompt,
-        responseJsonSchema: options.responseJsonSchema,
-        temperature: options.temperature ?? 0.1,
-        timeoutMs: options.timeoutMs,
-        purpose: options.purpose ?? "generic",
-        mode: options.mode,
-      });
+      const initial = await invokeWithTransientRetry(
+        generateFn,
+        {
+          model,
+          systemInstruction: options.systemInstruction,
+          prompt: options.prompt,
+          responseJsonSchema: options.responseJsonSchema,
+          temperature: options.temperature ?? 0.1,
+          timeoutMs: options.timeoutMs,
+          purpose: options.purpose ?? "generic",
+          mode: options.mode,
+        },
+        retryDelaysMs,
+      );
 
       totalInputTokens += initial.inputTokens;
       totalOutputTokens += initial.outputTokens;
@@ -157,21 +283,25 @@ export async function callStructuredWithRepair<TSchema extends z.ZodType>(
         errorSummary: firstCheck.errorSummary,
       });
 
-      const repaired = await generateFn({
-        model,
-        systemInstruction: options.systemInstruction,
-        prompt: buildRepairPrompt(
-          options.prompt,
-          initial.rawText,
-          firstCheck.errorSummary,
-          options.responseJsonSchema,
-        ),
-        responseJsonSchema: options.responseJsonSchema,
-        temperature: 0,
-        timeoutMs: options.timeoutMs,
-        purpose: "repair",
-        mode: options.mode,
-      });
+      const repaired = await invokeWithTransientRetry(
+        generateFn,
+        {
+          model,
+          systemInstruction: options.systemInstruction,
+          prompt: buildRepairPrompt(
+            options.prompt,
+            initial.rawText,
+            firstCheck.errorSummary,
+            options.responseJsonSchema,
+          ),
+          responseJsonSchema: options.responseJsonSchema,
+          temperature: 0,
+          timeoutMs: options.timeoutMs,
+          purpose: "repair",
+          mode: options.mode,
+        },
+        retryDelaysMs,
+      );
 
       totalInputTokens += repaired.inputTokens;
       totalOutputTokens += repaired.outputTokens;
@@ -201,25 +331,30 @@ export async function callStructuredWithRepair<TSchema extends z.ZodType>(
         throw error;
       }
 
+      const statusCode = extractStatusCode(error);
       lastError =
         error instanceof LlmError
           ? error
           : new LlmError(
-              "LLM_MALFORMED",
+              statusCode ? "LLM_API_ERROR" : "LLM_MALFORMED",
               error instanceof Error ? error.message : "Unexpected LLM failure",
-              { model, cause: error },
+              { model, statusCode, cause: error },
             );
 
       logger.warn("LLM model attempt failed, evaluating fallback", {
         model,
         usedFallback,
         errorCode: lastError.code,
+        statusCode: lastError.statusCode,
         errorMessage: lastError.message,
       });
     }
   }
 
-  if (lastError?.code === "LLM_TIMEOUT") {
+  if (
+    lastError?.code === "LLM_TIMEOUT" ||
+    lastError?.code === "LLM_API_ERROR"
+  ) {
     throw lastError;
   }
 
