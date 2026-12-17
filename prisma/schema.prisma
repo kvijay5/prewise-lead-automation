@@ -1,0 +1,199 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum LeadChannel {
+  INSTAGRAM_DM
+  INSTAGRAM_COMMENT
+  INSTAGRAM_FORM
+  WEBSITE_FORM
+  EMAIL
+}
+
+enum LeadScore {
+  HOT
+  WARM
+  COLD
+}
+
+enum LeadStatus {
+  NEW
+  QUALIFYING
+  SCORED
+  FOLLOW_UP_SENT
+  HANDED_OVER
+  CLOSED
+  OPTED_OUT
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum DeliveryMode {
+  LIVE
+  SIMULATED
+}
+
+enum DeliveryStatus {
+  SENT
+  SIMULATED
+  FAILED
+  BLOCKED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AuditStep {
+  INGEST
+  DEDUPLICATE
+  OPT_OUT_CHECK
+  EXTRACT
+  CLARIFY
+  SCORE
+  ROUTE
+  FOLLOW_UP
+  HANDOVER
+  DELIVERY
+  DEAD_LETTER
+}
+
+enum DeadLetterStatus {
+  PENDING
+  RETRIED
+  RESOLVED
+}
+
+model Lead {
+  id                     String      @id @default(cuid())
+  primarySource          LeadChannel
+  sources                LeadChannel[]
+  fullName               String?
+  email                  String?
+  phone                  String?
+  instagramHandle        String?
+  companyName            String?
+  location               String?
+  extractedData          Json?
+  score                  LeadScore?
+  scoreReason            String?
+  confidence             Float?
+  signalsUsed            Json?
+  status                 LeadStatus  @default(NEW)
+  owner                  String?
+  automatedMessagesCount Int         @default(0)
+  clarificationRound     Int         @default(0)
+  optedOut               Boolean     @default(false)
+  needsHumanReview       Boolean     @default(false)
+  handoverReason         String?
+  bookingChannel         String?
+  bookingSlot            String?
+  createdAt              DateTime    @default(now())
+  updatedAt              DateTime    @updatedAt
+
+  messages        LeadMessage[]
+  idempotencyKeys IdempotencyKey[]
+  auditLogs       AuditLog[]
+  deadLetterJobs  DeadLetterJob[]
+  humanFeedbacks  HumanFeedback[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([instagramHandle])
+  @@index([status])
+  @@index([score])
+  @@index([needsHumanReview])
+}
+
+model LeadMessage {
+  id             String           @id @default(cuid())
+  leadId         String
+  lead           Lead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  direction      MessageDirection
+  channel        LeadChannel
+  content        String
+  rawPayload     Json?
+  templateId     String?
+  deliveryMode   DeliveryMode?
+  deliveryStatus DeliveryStatus?
+  createdAt      DateTime         @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+model IdempotencyKey {
+  key              String            @id
+  leadId           String?
+  lead             Lead?             @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  status           IdempotencyStatus @default(PROCESSING)
+  responseSnapshot Json?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([leadId])
+}
+
+model AuditLog {
+  id               String    @id @default(cuid())
+  leadId           String?
+  lead             Lead?     @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  step             AuditStep
+  inputMasked      Json?
+  modelOutput      Json?
+  decision         String?
+  actionTaken      String?
+  modelName        String?
+  promptVersion    String?
+  latencyMs        Int?
+  inputTokens      Int?
+  outputTokens     Int?
+  estimatedCostUsd Float?
+  createdAt        DateTime  @default(now())
+
+  @@index([leadId, createdAt])
+  @@index([step])
+}
+
+model DeadLetterJob {
+  id           String           @id @default(cuid())
+  leadId       String?
+  lead         Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  eventKey     String
+  failedStep   AuditStep
+  payload      Json
+  errorMessage String
+  retryCount   Int              @default(0)
+  status       DeadLetterStatus @default(PENDING)
+  createdAt    DateTime         @default(now())
+  lastTriedAt  DateTime?
+
+  @@index([status, createdAt])
+  @@index([leadId])
+  @@index([eventKey])
+}
+
+model HumanFeedback {
+  id             String     @id @default(cuid())
+  leadId         String
+  lead           Lead       @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  originalScore  LeadScore?
+  overrideScore  LeadScore
+  reviewerNote   String?
+  reviewedBy     String
+  exportedToEval Boolean    @default(false)
+  createdAt      DateTime   @default(now())
+
+  @@index([leadId])
+  @@index([exportedToEval])
+}
