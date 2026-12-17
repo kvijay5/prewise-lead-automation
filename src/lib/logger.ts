@@ -1,3 +1,5 @@
+import { maskObjectPii, maskTextPii } from "@/core/guardrails/pii-masker";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface LogContext {
@@ -19,34 +21,6 @@ function resolveMinLevel(): LogLevel {
   return process.env.NODE_ENV === "production" ? "info" : "debug";
 }
 
-function serializeValue(value: unknown): unknown {
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-      ...(value.stack ? { stack: value.stack } : {}),
-    };
-  }
-  if (typeof value === "bigint") {
-    return value.toString();
-  }
-  return value;
-}
-
-function safeStringify(payload: Record<string, unknown>): string {
-  const seen = new WeakSet<object>();
-  return JSON.stringify(payload, (_key, value: unknown) => {
-    const normalized = serializeValue(value);
-    if (typeof normalized === "object" && normalized !== null) {
-      if (seen.has(normalized)) {
-        return "[Circular]";
-      }
-      seen.add(normalized);
-    }
-    return normalized;
-  });
-}
-
 export interface Logger {
   debug(message: string, context?: LogContext): void;
   info(message: string, context?: LogContext): void;
@@ -61,15 +35,18 @@ export function createLogger(baseContext: LogContext = {}): Logger {
       return;
     }
 
-    const entry: Record<string, unknown> = {
-      timestamp: new Date().toISOString(),
-      level,
-      message,
+    const maskedMetadata = maskObjectPii({
       ...baseContext,
       ...context,
-    };
+    });
 
-    const line = safeStringify(entry);
+    const line = JSON.stringify({
+      timestamp: new Date().toISOString(),
+      level,
+      message: maskTextPii(message),
+      ...maskedMetadata,
+    });
+
     if (level === "error") {
       console.error(line);
     } else if (level === "warn") {
