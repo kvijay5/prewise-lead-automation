@@ -40,7 +40,7 @@ const envSchema = z.object({
   PROMPT_VERSION: z.preprocess(emptyToUndefined, z.string().trim().default("v2")),
   LLM_MODE: z.preprocess(
     emptyToUndefined,
-    z.enum(["live", "simulated"]).default("live"),
+    z.enum(["live", "mock", "simulated"]).default("live"),
   ),
   LLM_TIMEOUT_MS: envInt(15000, z.number().int().positive()),
 
