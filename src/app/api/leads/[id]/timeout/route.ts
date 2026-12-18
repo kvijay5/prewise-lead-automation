@@ -5,6 +5,8 @@ import {
 } from "@/core/workflow";
 import { jsonError } from "@/lib/api";
 
+export const maxDuration = 60;
+
 export async function POST(
   _req: Request,
   context: { params: Promise<{ id: string }> },

@@ -11,6 +11,8 @@ import { processLeadEvent } from "@/core/workflow";
 import { jsonError, parseJsonBody } from "@/lib/api";
 import { db } from "@/lib/db";
 
+export const maxDuration = 60;
+
 const replyWebhookSchema = z
   .object({
     leadId: z.string().trim().min(1).optional(),

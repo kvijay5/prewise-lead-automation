@@ -11,6 +11,8 @@ import {
 import { jsonError } from "@/lib/api";
 import { db } from "@/lib/db";
 
+export const maxDuration = 60;
+
 const replayableCanonicalEventSchema = z.object({
   channel: z.enum(LeadChannel),
   externalEventId: z.string().optional(),

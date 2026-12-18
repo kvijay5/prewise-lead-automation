@@ -4,6 +4,8 @@ import { normalizeInstagramPayload } from "@/core/schemas/canonical-lead";
 import { processLeadEvent } from "@/core/workflow";
 import { jsonError, readJsonBody } from "@/lib/api";
 
+export const maxDuration = 60;
+
 export async function POST(req: Request): Promise<NextResponse> {
   const raw = await readJsonBody(req);
   if (!raw.ok) return raw.response;
