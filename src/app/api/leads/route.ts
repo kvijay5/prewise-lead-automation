@@ -4,6 +4,8 @@ import { z } from "zod";
 import { jsonError } from "@/lib/api";
 import { db } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 const leadsQuerySchema = z.object({
   score: z.enum(LeadScore).optional(),
   status: z.enum(LeadStatus).optional(),
